@@ -1,0 +1,18 @@
+#!/bin/bash
+# Runs dropcut. The first run installs what it needs into this folder.
+HERE="$(cd "$(dirname "$0")" && pwd)"
+export PATH="$PATH:/opt/homebrew/bin:/usr/local/bin"
+
+for TOOL in python3 ffmpeg; do
+  if ! command -v $TOOL >/dev/null; then
+    echo "$TOOL is missing. Install it with: brew install ${TOOL/python3/python}"
+    exit 1
+  fi
+done
+
+if ! "$HERE/.venv/bin/python" -c "import numpy, scipy" 2>/dev/null; then
+  echo "First run: setting things up. This takes a minute."
+  python3 -m venv "$HERE/.venv" && "$HERE/.venv/bin/pip" install --quiet --disable-pip-version-check -r "$HERE/requirements.txt" || exit 1
+fi
+
+exec "$HERE/.venv/bin/python" "$HERE/src/cli.py" "$@"

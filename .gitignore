@@ -1,0 +1,6 @@
+cache/
+tmp/
+looks/
+.venv/
+__pycache__/
+.DS_Store

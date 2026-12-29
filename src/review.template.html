@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drops: __TITLE__</title>
+<style>
+  :root {
+    --bg: #0e0c0c; --panel: #191515; --line: #2c2525; --text: #f1ebe8;
+    --dim: #a2958f; --accent: #ff4a2e; --accent-text: #160504;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+    padding-bottom: 92px;
+  }
+  header { padding: 28px 24px 8px; max-width: 1500px; margin: auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -.01em; }
+  header p { margin: 0 0 16px; color: var(--dim); max-width: 70ch; }
+  .tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button {
+    font: inherit; color: var(--text); background: var(--panel);
+    border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; cursor: pointer;
+  }
+  button:hover { border-color: var(--dim); }
+  button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  button.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  kbd {
+    font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--line);
+    border-radius: 4px; padding: 1px 6px; color: var(--text); background: var(--panel);
+  }
+  .hint { color: var(--dim); font-size: 13px; margin-left: 8px; }
+  main {
+    max-width: 1500px; margin: 16px auto; padding: 0 24px;
+    display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  }
+  .card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+    overflow: hidden; display: flex; flex-direction: column;
+  }
+  .card.playing { border-color: var(--text); }
+  .card.picked { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  video { display: block; width: 100%; aspect-ratio: 32 / 9; background: #000; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; }
+  .meta { font-variant-numeric: tabular-nums; color: var(--dim); font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; margin-right: 6px; }
+  .card button { padding: 5px 12px; font-size: 13px; white-space: nowrap; }
+  .card.picked button { background: var(--accent); color: var(--accent-text); border-color: var(--accent); font-weight: 600; }
+  footer {
+    position: fixed; left: 0; right: 0; bottom: 0; background: var(--panel);
+    border-top: 1px solid var(--line); padding: 12px 24px;
+    display: flex; gap: 14px; align-items: center; justify-content: space-between;
+  }
+  #summary { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #summary b { font-size: 18px; margin-right: 8px; }
+  #ids { color: var(--dim); }
+  @media (max-width: 520px) {
+    header, main { padding-left: 16px; padding-right: 16px; }
+    main { grid-template-columns: 1fr; }
+    footer { padding: 10px 16px; }
+    .hint { display: none; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>__TITLE__: pick your drops</h1>
+  <p>Front cam on the left, back cam on the right, with the base look. Each preview runs from 3.5 s before to 4.5 s after the drop.
+     Sorting by strength is only a hint: it tells how hard the bass comes in, not how good the moment is.</p>
+  <div class="tools">
+    <button id="sortTime" class="on">By time</button>
+    <button id="sortJump">By strength</button>
+    <button id="playAll">Play all</button>
+    <span class="hint"><kbd>Space</kbd> play/pause &nbsp; <kbd>X</kbd> pick &nbsp; <kbd>→</kbd> next &nbsp; <kbd>←</kbd> previous</span>
+  </div>
+</header>
+<main id="grid"></main>
+<footer>
+  <div id="summary"><b id="count">0</b><span id="ids">nothing picked yet</span></div>
+  <button id="copy" class="primary">Copy render command</button>
+</footer>
+<script>
+  const items = __ITEMS__;
+  const command = __COMMAND__;
+  const storeKey = "dropcut:" + document.title;
+
+  function loadPicked() {
+    try { return new Set(JSON.parse(localStorage.getItem(storeKey) || "[]")); }
+    catch (e) { return new Set(); }
+  }
+  function savePicked() {
+    try { localStorage.setItem(storeKey, JSON.stringify([...picked])); } catch (e) {}
+  }
+
+  const picked = loadPicked();
+  const grid = document.getElementById("grid");
+  let order = [...items].sort((a, b) => a.time - b.time);
+  let current = null;
+  let autoplay = false;
+
+  function render() {
+    grid.innerHTML = "";
+    for (const item of order) {
+      const card = document.createElement("article");
+      card.className = "card";
+      card.id = "card-" + item.id;
+      card.innerHTML =
+        `<video preload="none" controls playsinline poster="${item.src.replace(".mp4", ".jpg")}" src="${item.src}"></video>
+         <div class="row">
+           <span class="meta"><b>#${item.id}</b>${item.clock} · ${item.bpm} BPM · +${item.jump} dB</span>
+           <button type="button">Pick</button>
+         </div>`;
+      const video = card.querySelector("video");
+      video.addEventListener("play", () => setCurrent(item));
+      video.addEventListener("ended", () => { if (autoplay) step(1); });
+      card.querySelector("button").addEventListener("click", () => toggle(item.id));
+      grid.appendChild(card);
+    }
+    refresh();
+  }
+
+  function setCurrent(item) {
+    if (current && current !== item) {
+      const old = document.getElementById("card-" + current.id);
+      old.classList.remove("playing");
+      old.querySelector("video").pause();
+    }
+    current = item;
+    document.getElementById("card-" + item.id).classList.add("playing");
+  }
+
+  function play(item) {
+    const card = document.getElementById("card-" + item.id);
+    card.scrollIntoView({ behavior: "smooth", block: "center" });
+    const video = card.querySelector("video");
+    video.currentTime = 0;
+    video.play();
+  }
+
+  function step(direction) {
+    const index = current ? order.indexOf(current) : -1;
+    const next = order[index + direction];
+    if (next) play(next); else autoplay = false;
+  }
+
+  function toggle(id) {
+    picked.has(id) ? picked.delete(id) : picked.add(id);
+    savePicked();
+    refresh();
+  }
+
+  function refresh() {
+    for (const item of items) {
+      const card = document.getElementById("card-" + item.id);
+      if (!card) continue;
+      const on = picked.has(item.id);
+      card.classList.toggle("picked", on);
+      card.querySelector("button").textContent = on ? "Picked" : "Pick";
+    }
+    const ids = [...picked].sort((a, b) => a - b);
+    document.getElementById("count").textContent = ids.length;
+    document.getElementById("ids").textContent = ids.length ? ids.join(", ") : "nothing picked yet";
+  }
+
+  function sortBy(key, button) {
+    order = [...items].sort(key === "time" ? (a, b) => a.time - b.time : (a, b) => b.jump - a.jump);
+    document.querySelectorAll("#sortTime, #sortJump").forEach(b => b.classList.remove("on"));
+    button.classList.add("on");
+    current = null;
+    render();
+  }
+
+  document.getElementById("sortTime").onclick = e => sortBy("time", e.target);
+  document.getElementById("sortJump").onclick = e => sortBy("jump", e.target);
+  document.getElementById("playAll").onclick = () => { autoplay = true; current ? step(1) : play(order[0]); };
+
+  document.getElementById("copy").onclick = async e => {
+    const ids = [...picked].sort((a, b) => a - b).join(",");
+    if (!ids) { e.target.textContent = "Pick something first"; }
+    else {
+      const text = command.replace("{ids}", ids);
+      try { await navigator.clipboard.writeText(text); e.target.textContent = "Copied"; }
+      catch (err) { window.prompt("Copy the command:", text); }
+    }
+    setTimeout(() => { e.target.textContent = "Copy render command"; }, 1800);
+  };
+
+  document.addEventListener("keydown", e => {
+    if (e.target.tagName === "BUTTON" && e.code === "Space") e.target.blur();
+    if (e.code === "Space") {
+      e.preventDefault();
+      if (!current) { play(order[0]); return; }
+      const video = document.getElementById("card-" + current.id).querySelector("video");
+      video.paused ? video.play() : video.pause();
+    }
+    if (e.key === "x" || e.key === "X") { if (current) toggle(current.id); }
+    if (e.key === "ArrowRight") { e.preventDefault(); step(1); }
+    if (e.key === "ArrowLeft") { e.preventDefault(); step(-1); }
+  });
+
+  render();
+</script>
+</body>
+</html>
